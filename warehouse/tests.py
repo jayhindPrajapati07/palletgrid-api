@@ -228,23 +228,55 @@ class ShuttleTests(WarehouseTestCase):
         self.assertEqual(log[0]["pallet_number"], "PAL-T1")
         self.assertEqual(log[0]["by"], "tech1")
 
+    def test_load_input_limits(self):
+        cases = {
+            "barcode": ("B" * 33, "Barcode can be at most 32 characters."),
+            "pallet_number": ("P" * 33, "Pallet number can be at most 32 characters."),
+            "product_name": ("x" * 121, "Item name can be at most 120 characters."),
+            "quantity": (1_000_001, "Quantity can be at most 1,000,000."),
+        }
+        for field, (value, message) in cases.items():
+            response = self.client.post("/api/pallets/load/", {**LOAD_BODY, field: value}, format="json")
+            self.assertEqual(response.status_code, 400, field)
+            self.assertEqual([str(error) for error in response.data[field]], [message])
+        # Exactly at the limit is accepted.
+        at_limit = {**LOAD_BODY, "barcode": "B" * 32, "pallet_number": "P" * 32}
+        self.assertEqual(self.client.post("/api/pallets/load/", at_limit, format="json").status_code, 201)
+
     def test_failed_load_does_not_drain_or_log(self):
         self.assertEqual(self.client.post("/api/pallets/load/", {**LOAD_BODY, "location": "A1"}, format="json").status_code, 400)
         self.assertEqual(self.client.post("/api/locations/B2/unload/").status_code, 409)
         self.assertEqual(self.battery(), 50)
         self.assertEqual(ShuttleActivity.objects.count(), 0)
 
-    def test_low_battery_is_flagged_but_never_blocks_and_never_goes_negative(self):
+    def test_low_battery_is_flagged_and_an_empty_battery_blocks_until_charged(self):
         Shuttle.objects.update(battery_percent=12)
         self.assertFalse(self.client.get("/api/shuttle/").data["low_battery"])
 
+        # 12% -> 7%: low, but the shuttle still works.
         self.assertEqual(self.client.post("/api/pallets/load/", LOAD_BODY, format="json").status_code, 201)
-        self.assertEqual(self.battery(), 7)
-        self.assertTrue(self.client.get("/api/shuttle/").data["low_battery"])
+        state = self.client.get("/api/shuttle/").data
+        self.assertEqual((state["battery_percent"], state["low_battery"], state["battery_empty"]), (7, True, False))
 
+        # 7% -> 2% -> 0%: the last trip uses what is left, never below zero.
         self.assertEqual(self.client.post("/api/locations/B2/unload/").status_code, 200)
         self.assertEqual(self.client.post("/api/pallets/load/", LOAD_BODY, format="json").status_code, 201)
         self.assertEqual(self.battery(), 0)
+        self.assertTrue(self.client.get("/api/shuttle/").data["battery_empty"])
+
+        # Empty: unload and load are refused and nothing changes.
+        response = self.client.post("/api/locations/B2/unload/")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("battery is empty", response.data["detail"])
+        other = {**LOAD_BODY, "pallet_number": "PAL-T2", "barcode": "BC-T2", "location": "C3"}
+        self.assertEqual(self.client.post("/api/pallets/load/", other, format="json").status_code, 409)
+        self.assertEqual(Pallet.objects.filter(unloaded_at__isnull=True).count(), 1)
+        self.assertEqual(ShuttleActivity.objects.count(), 3)
+
+        # After a charge it works again.
+        self.assertEqual(self.client.post("/api/shuttle/charge/").status_code, 200)
+        self.assertEqual(self.client.post("/api/locations/B2/unload/").status_code, 200)
+        self.assertEqual(self.battery(), 95)
 
     def test_charge_restores_the_battery_and_is_logged(self):
         self.assertEqual(self.client_for(self.auditor).post("/api/shuttle/charge/").status_code, 403)

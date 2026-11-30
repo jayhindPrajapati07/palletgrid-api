@@ -46,7 +46,7 @@ SAMPLE_PALLETS = [
 ]
 
 
-SHUTTLE_START_BATTERY = 87
+SHUTTLE_START_BATTERY = 100
 
 
 class Command(BaseCommand):

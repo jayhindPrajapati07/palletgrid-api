@@ -15,7 +15,8 @@ from .models import Location, Pallet, Shuttle, ShuttleActivity
 
 HISTORY_DAYS = 7
 # Shuttle battery model: every load or unload trip uses a fixed share of the
-# battery. Below the threshold the UI asks the user to charge the shuttle.
+# battery. Below the threshold the UI asks the user to charge the shuttle; at
+# 0% the shuttle cannot move, so load and unload are refused until it is charged.
 BATTERY_DRAIN_PER_TRIP = 5
 LOW_BATTERY_THRESHOLD = 10
 
@@ -44,6 +45,20 @@ def _get_storage_location(code: str) -> Location:
             {"location": f"{location.code} is the transfer point and cannot store a pallet."}
         )
     return location
+
+
+def _require_battery() -> None:
+    """Refuse the operation when the shuttle battery is empty.
+
+    Called first in load/unload. It also locks the shuttle row, so two
+    operations cannot both spend the last of the battery.
+    """
+    shuttle = Shuttle.objects.select_for_update().order_by("id").first()
+    if shuttle is not None and shuttle.battery_percent == 0:
+        raise Conflict(
+            "The shuttle battery is empty. Charge the shuttle before loading or unloading.",
+            code="shuttle_battery_empty",
+        )
 
 
 def _record_trip(*, kind, pallet, user) -> ShuttleActivity | None:
@@ -106,6 +121,7 @@ def load_pallet(
 
     Returns the new pallet and the shuttle trip that carried it.
     """
+    _require_battery()
     location = _get_storage_location(location_code)
     in_stock = Pallet.objects.filter(unloaded_at__isnull=True)
 
@@ -146,6 +162,7 @@ def unload_pallet(*, user, location_code) -> tuple[Pallet, ShuttleActivity | Non
 
     Returns the pallet and the shuttle trip that carried it.
     """
+    _require_battery()
     location = _get_storage_location(location_code)
     pallet = (
         Pallet.objects.select_for_update()
