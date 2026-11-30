@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
-from .models import Location, Pallet, Shuttle
+from .models import Location, Pallet, Shuttle, ShuttleActivity
+from .services import LOW_BATTERY_THRESHOLD
 
 # Pallet numbers and barcodes: letters, digits, dot, underscore, hyphen.
 IDENTIFIER_PATTERN = r"^[A-Za-z0-9._-]+$"
@@ -70,8 +71,44 @@ class LocationSerializer(serializers.ModelSerializer):
 
 class ShuttleSerializer(serializers.ModelSerializer):
     status_label = serializers.CharField(source="get_status_display")
+    low_battery = serializers.SerializerMethodField()
 
     class Meta:
         model = Shuttle
-        fields = ["identifier", "status", "status_label", "battery_percent", "updated_at"]
+        fields = ["identifier", "status", "status_label", "battery_percent", "low_battery", "updated_at"]
         read_only_fields = fields
+
+    def get_low_battery(self, shuttle) -> bool:
+        return shuttle.battery_percent < LOW_BATTERY_THRESHOLD
+
+
+class ShuttleActivitySerializer(serializers.ModelSerializer):
+    """One line of the shuttle log. Pallet, location and route are empty for a charge."""
+
+    kind_label = serializers.CharField(source="get_kind_display")
+    pallet_number = serializers.CharField(source="pallet.pallet_number", default=None)
+    location = serializers.CharField(source="location.code", default=None)
+    steps = serializers.SerializerMethodField()
+    by = serializers.CharField(source="performed_by.username")
+    at = serializers.DateTimeField(source="created_at")
+
+    class Meta:
+        model = ShuttleActivity
+        fields = [
+            "id",
+            "kind",
+            "kind_label",
+            "at",
+            "by",
+            "pallet_number",
+            "location",
+            "route",
+            "steps",
+            "through_occupied",
+            "battery_before",
+            "battery_after",
+        ]
+        read_only_fields = fields
+
+    def get_steps(self, activity) -> int:
+        return max(len(activity.route) - 1, 0)

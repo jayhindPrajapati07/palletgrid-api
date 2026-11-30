@@ -10,9 +10,14 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 
-from .models import Location, Pallet
+from . import routing
+from .models import Location, Pallet, Shuttle, ShuttleActivity
 
 HISTORY_DAYS = 7
+# Shuttle battery model: every load or unload trip uses a fixed share of the
+# battery. Below the threshold the UI asks the user to charge the shuttle.
+BATTERY_DRAIN_PER_TRIP = 5
+LOW_BATTERY_THRESHOLD = 10
 
 
 class Conflict(APIException):
@@ -41,9 +46,66 @@ def _get_storage_location(code: str) -> Location:
     return location
 
 
+def _record_trip(*, kind, pallet, user) -> ShuttleActivity | None:
+    """Drain the battery for one trip and log it with the route the shuttle took.
+
+    Called inside the load/unload transaction, so the stock change, the battery
+    change and the log line are saved together or not at all.
+    """
+    shuttle = Shuttle.objects.select_for_update().order_by("id").first()
+    if shuttle is None:  # no shuttle configured: stock still works, nothing to log
+        return None
+
+    occupied = Pallet.objects.filter(unloaded_at__isnull=True).values_list("location__code", flat=True)
+    route = routing.shortest_route(pallet.location.code, occupied)
+    # A load travels A1 -> location; an unload brings the pallet back the same way.
+    path = route.path if kind == ShuttleActivity.Kind.LOAD else route.path[::-1]
+
+    battery_before = shuttle.battery_percent
+    shuttle.battery_percent = max(0, battery_before - BATTERY_DRAIN_PER_TRIP)
+    shuttle.save(update_fields=["battery_percent", "updated_at"])
+
+    return ShuttleActivity.objects.create(
+        shuttle=shuttle,
+        kind=kind,
+        pallet=pallet,
+        location=pallet.location,
+        route=path,
+        through_occupied=route.through_occupied,
+        battery_before=battery_before,
+        battery_after=shuttle.battery_percent,
+        performed_by=user,
+    )
+
+
 @transaction.atomic
-def load_pallet(*, user, pallet_number, barcode, product_name, quantity, location_code) -> Pallet:
-    """Palletise at A1 and move the pallet to a free storage location."""
+def charge_shuttle(*, user) -> Shuttle:
+    """Charge the shuttle to 100% (instant, like every operation here) and log it."""
+    shuttle = Shuttle.objects.select_for_update().order_by("id").first()
+    if shuttle is None:
+        raise NotFound("No shuttle has been configured. Run `python manage.py seed_demo`.")
+    if shuttle.battery_percent < 100:
+        battery_before = shuttle.battery_percent
+        shuttle.battery_percent = 100
+        shuttle.save(update_fields=["battery_percent", "updated_at"])
+        ShuttleActivity.objects.create(
+            shuttle=shuttle,
+            kind=ShuttleActivity.Kind.CHARGE,
+            battery_before=battery_before,
+            battery_after=100,
+            performed_by=user,
+        )
+    return shuttle
+
+
+@transaction.atomic
+def load_pallet(
+    *, user, pallet_number, barcode, product_name, quantity, location_code
+) -> tuple[Pallet, ShuttleActivity | None]:
+    """Palletise at A1 and move the pallet to a free storage location.
+
+    Returns the new pallet and the shuttle trip that carried it.
+    """
     location = _get_storage_location(location_code)
     in_stock = Pallet.objects.filter(unloaded_at__isnull=True)
 
@@ -62,7 +124,7 @@ def load_pallet(*, user, pallet_number, barcode, product_name, quantity, locatio
         # The nested atomic block is a savepoint: if a concurrent request won
         # the race, the constraint error is contained and reported as a 409.
         with transaction.atomic():
-            return Pallet.objects.create(
+            pallet = Pallet.objects.create(
                 pallet_number=pallet_number,
                 barcode=barcode,
                 product_name=product_name,
@@ -75,11 +137,15 @@ def load_pallet(*, user, pallet_number, barcode, product_name, quantity, locatio
             "The warehouse changed while this load was being processed. Refresh and try again.",
             code="concurrent_change",
         )
+    return pallet, _record_trip(kind=ShuttleActivity.Kind.LOAD, pallet=pallet, user=user)
 
 
 @transaction.atomic
-def unload_pallet(*, user, location_code) -> Pallet:
-    """Return the pallet at a location to A1; it leaves warehouse stock."""
+def unload_pallet(*, user, location_code) -> tuple[Pallet, ShuttleActivity | None]:
+    """Return the pallet at a location to A1; it leaves warehouse stock.
+
+    Returns the pallet and the shuttle trip that carried it.
+    """
     location = _get_storage_location(location_code)
     pallet = (
         Pallet.objects.select_for_update()
@@ -91,7 +157,7 @@ def unload_pallet(*, user, location_code) -> Pallet:
     pallet.unloaded_at = timezone.now()
     pallet.unloaded_by = user
     pallet.save(update_fields=["unloaded_at", "unloaded_by"])
-    return pallet
+    return pallet, _record_trip(kind=ShuttleActivity.Kind.UNLOAD, pallet=pallet, user=user)
 
 
 def occupied_count_at(moment: datetime) -> int:

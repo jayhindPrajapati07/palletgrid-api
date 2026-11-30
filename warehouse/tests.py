@@ -8,7 +8,8 @@ from rest_framework.test import APIClient
 
 from accounts.models import Role, User
 from warehouse import services
-from warehouse.models import Location, Pallet
+from warehouse.models import Location, Pallet, Shuttle, ShuttleActivity
+from warehouse.routing import shortest_route
 
 PASSWORD = "test-Password-123"
 
@@ -163,3 +164,104 @@ class HistoryTests(WarehouseTestCase):
         self.assertEqual(
             [day["occupied"] for day in services.occupancy_history()], [6, 8, 6, 9, 8, 10, 10]
         )
+
+
+class RouteTests(TestCase):
+    """Shortest shuttle route from A1, going around occupied locations."""
+
+    def test_empty_warehouse_route_is_the_direct_distance(self):
+        self.assertEqual(shortest_route("B1", []).path, ["A1", "B1"])
+        route = shortest_route("E5", [])
+        self.assertEqual(len(route.path), 9)  # 4 columns + 4 rows = 8 steps
+        self.assertEqual((route.path[0], route.path[-1]), ("A1", "E5"))
+        self.assertFalse(route.through_occupied)
+
+    def test_route_goes_around_occupied_locations(self):
+        # A wall across row 2 whose only opening is E2.
+        occupied = ["A2", "B2", "C2", "D2"]
+        route = shortest_route("A3", occupied)
+        self.assertFalse(route.through_occupied)
+        self.assertEqual(
+            route.path, ["A1", "B1", "C1", "D1", "E1", "E2", "E3", "D3", "C3", "B3", "A3"]
+        )
+        self.assertFalse(set(route.path) & set(occupied))
+
+    def test_occupied_target_is_still_reachable(self):
+        route = shortest_route("C1", ["C1", "B1"])
+        self.assertFalse(route.through_occupied)
+        self.assertEqual(route.path, ["A1", "A2", "B2", "C2", "C1"])
+
+    def test_walled_in_location_falls_back_to_the_direct_route(self):
+        route = shortest_route("E5", ["D5", "E4"])
+        self.assertTrue(route.through_occupied)
+        self.assertEqual(route.path, ["A1", "B1", "C1", "D1", "E1", "E2", "E3", "E4", "E5"])
+
+
+class ShuttleTests(WarehouseTestCase):
+    """Battery drain, the low-battery flag, charging and the activity log."""
+
+    def setUp(self):
+        self.shuttle = Shuttle.objects.create(identifier="SHUTTLE-T", battery_percent=50)
+        self.client = self.client_for(self.technician)
+
+    def battery(self):
+        return self.client.get("/api/shuttle/").data["battery_percent"]
+
+    def test_load_and_unload_each_drain_five_percent_and_are_logged_with_the_route(self):
+        Pallet.objects.create(pallet_number="BLOCK", barcode="BLOCK", product_name="x", quantity=1,
+                              location=Location.objects.get(code="B1"), loaded_by=self.technician)
+
+        response = self.client.post("/api/pallets/load/", {**LOAD_BODY, "location": "C1"}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.battery(), 45)
+        trip = response.data["trip"]
+        self.assertEqual(trip["kind"], "load")
+        self.assertEqual(trip["route"], ["A1", "A2", "B2", "C2", "C1"])  # around B1
+        self.assertEqual((trip["battery_before"], trip["battery_after"], trip["steps"]), (50, 45, 4))
+
+        response = self.client.post("/api/locations/C1/unload/")
+        self.assertEqual(self.battery(), 40)
+        self.assertEqual(response.data["trip"]["route"], ["C1", "C2", "B2", "A2", "A1"])
+
+        log = self.client_for(self.auditor).get("/api/shuttle/activity/").data  # any role may read it
+        self.assertEqual([entry["kind"] for entry in log], ["unload", "load"])
+        self.assertEqual(log[0]["pallet_number"], "PAL-T1")
+        self.assertEqual(log[0]["by"], "tech1")
+
+    def test_failed_load_does_not_drain_or_log(self):
+        self.assertEqual(self.client.post("/api/pallets/load/", {**LOAD_BODY, "location": "A1"}, format="json").status_code, 400)
+        self.assertEqual(self.client.post("/api/locations/B2/unload/").status_code, 409)
+        self.assertEqual(self.battery(), 50)
+        self.assertEqual(ShuttleActivity.objects.count(), 0)
+
+    def test_low_battery_is_flagged_but_never_blocks_and_never_goes_negative(self):
+        Shuttle.objects.update(battery_percent=12)
+        self.assertFalse(self.client.get("/api/shuttle/").data["low_battery"])
+
+        self.assertEqual(self.client.post("/api/pallets/load/", LOAD_BODY, format="json").status_code, 201)
+        self.assertEqual(self.battery(), 7)
+        self.assertTrue(self.client.get("/api/shuttle/").data["low_battery"])
+
+        self.assertEqual(self.client.post("/api/locations/B2/unload/").status_code, 200)
+        self.assertEqual(self.client.post("/api/pallets/load/", LOAD_BODY, format="json").status_code, 201)
+        self.assertEqual(self.battery(), 0)
+
+    def test_charge_restores_the_battery_and_is_logged(self):
+        self.assertEqual(self.client_for(self.auditor).post("/api/shuttle/charge/").status_code, 403)
+        self.assertEqual(self.battery(), 50)
+
+        response = self.client.post("/api/shuttle/charge/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["battery_percent"], 100)
+        entry = self.client.get("/api/shuttle/activity/").data[0]
+        self.assertEqual((entry["kind"], entry["battery_before"], entry["battery_after"]), ("charge", 50, 100))
+        self.assertEqual((entry["route"], entry["pallet_number"], entry["location"]), ([], None, None))
+
+        self.client.post("/api/shuttle/charge/")  # already full: nothing new to log
+        self.assertEqual(ShuttleActivity.objects.count(), 1)
+
+    def test_stock_still_works_when_no_shuttle_is_configured(self):
+        Shuttle.objects.all().delete()
+        response = self.client.post("/api/pallets/load/", LOAD_BODY, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(response.data["trip"])

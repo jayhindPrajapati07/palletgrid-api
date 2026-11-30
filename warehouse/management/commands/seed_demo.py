@@ -46,6 +46,9 @@ SAMPLE_PALLETS = [
 ]
 
 
+SHUTTLE_START_BATTERY = 87
+
+
 class Command(BaseCommand):
     help = "Create/update demo accounts and add sample warehouse data (idempotent)."
 
@@ -84,7 +87,7 @@ class Command(BaseCommand):
     def _ensure_shuttle(self):
         _, created = Shuttle.objects.get_or_create(
             identifier="SHUTTLE-01",
-            defaults={"status": Shuttle.Status.IDLE, "battery_percent": 87},
+            defaults={"status": Shuttle.Status.IDLE, "battery_percent": SHUTTLE_START_BATTERY},
         )
         self.stdout.write("Created shuttle SHUTTLE-01." if created else "Shuttle already present.")
 

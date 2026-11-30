@@ -103,3 +103,31 @@ class Shuttle(models.Model):
 
     def __str__(self):
         return self.identifier
+
+
+class ShuttleActivity(models.Model):
+    """One line of the shuttle's log: a load trip, an unload trip or a charge."""
+
+    class Kind(models.TextChoices):
+        LOAD = "load", "Load"
+        UNLOAD = "unload", "Unload"
+        CHARGE = "charge", "Charge"
+
+    shuttle = models.ForeignKey(Shuttle, on_delete=models.CASCADE, related_name="activity")
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    # Empty for a charge.
+    pallet = models.ForeignKey(Pallet, on_delete=models.PROTECT, null=True, blank=True)
+    location = models.ForeignKey(Location, on_delete=models.PROTECT, null=True, blank=True)
+    # Cells in travel order: A1 -> location for a load, location -> A1 for an unload.
+    route = models.JSONField(default=list)
+    through_occupied = models.BooleanField(default=False)
+    battery_before = models.PositiveSmallIntegerField()
+    battery_after = models.PositiveSmallIntegerField()
+    performed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.kind} {self.created_at:%Y-%m-%d %H:%M}"

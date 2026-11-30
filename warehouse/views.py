@@ -8,15 +8,24 @@ from rest_framework.views import APIView
 from accounts.permissions import IsAuditorOrAdmin, IsTechnicianOrAdmin
 
 from . import services
-from .models import Location, Pallet, Shuttle
+from .models import Location, Pallet, Shuttle, ShuttleActivity
 from .serializers import (
     LoadPalletSerializer,
     LocationSerializer,
     PalletSerializer,
+    ShuttleActivitySerializer,
     ShuttleSerializer,
 )
 
 RECENT_ACTIVITY_LIMIT = 20
+SHUTTLE_LOG_LIMIT = 30
+
+
+def pallet_with_trip(pallet, trip) -> dict:
+    """Load/unload response: the pallet plus the shuttle trip that carried it."""
+    data = PalletSerializer(pallet).data
+    data["trip"] = ShuttleActivitySerializer(trip).data if trip else None
+    return data
 
 
 def in_stock_pallets():
@@ -43,7 +52,7 @@ class LoadPalletView(APIView):
         serializer = LoadPalletSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        pallet = services.load_pallet(
+        pallet, trip = services.load_pallet(
             user=request.user,
             pallet_number=data["pallet_number"],
             barcode=data["barcode"],
@@ -51,15 +60,15 @@ class LoadPalletView(APIView):
             quantity=data["quantity"],
             location_code=data["location"],
         )
-        return Response(PalletSerializer(pallet).data, status=status.HTTP_201_CREATED)
+        return Response(pallet_with_trip(pallet, trip), status=status.HTTP_201_CREATED)
 
 
 class UnloadPalletView(APIView):
     permission_classes = [IsTechnicianOrAdmin]
 
     def post(self, request, code):
-        pallet = services.unload_pallet(user=request.user, location_code=code)
-        return Response(PalletSerializer(pallet).data)
+        pallet, trip = services.unload_pallet(user=request.user, location_code=code)
+        return Response(pallet_with_trip(pallet, trip))
 
 
 class ShuttleView(APIView):
@@ -70,6 +79,23 @@ class ShuttleView(APIView):
         if shuttle is None:
             raise NotFound("No shuttle has been configured. Run `python manage.py seed_demo`.")
         return Response(ShuttleSerializer(shuttle).data)
+
+
+class ShuttleActivityView(APIView):
+    """The shuttle log, newest first: trips with their route, and charges. Any role."""
+
+    def get(self, request):
+        entries = ShuttleActivity.objects.select_related("pallet", "location", "performed_by")
+        return Response(ShuttleActivitySerializer(entries[:SHUTTLE_LOG_LIMIT], many=True).data)
+
+
+class ShuttleChargeView(APIView):
+    """Charge the shuttle to 100%. Only the roles that operate it."""
+
+    permission_classes = [IsTechnicianOrAdmin]
+
+    def post(self, request):
+        return Response(ShuttleSerializer(services.charge_shuttle(user=request.user)).data)
 
 
 class DashboardView(APIView):

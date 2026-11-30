@@ -13,7 +13,8 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 
-from warehouse.models import Pallet
+from warehouse.management.commands.seed_demo import SHUTTLE_START_BATTERY
+from warehouse.models import Pallet, Shuttle, ShuttleActivity
 
 
 class Command(BaseCommand):
@@ -37,6 +38,9 @@ class Command(BaseCommand):
                 f"Refusing to reset: the app is configured for '{configured}', not '{requested}'."
             )
 
+        # The shuttle log refers to pallets, so it goes first.
+        ShuttleActivity.objects.all().delete()
+        Shuttle.objects.update(battery_percent=SHUTTLE_START_BATTERY)
         deleted, _ = Pallet.objects.all().delete()
-        self.stdout.write(f"Deleted {deleted} pallet record(s) from {configured}.")
+        self.stdout.write(f"Deleted {deleted} pallet record(s) and the shuttle log from {configured}.")
         call_command("seed_demo")

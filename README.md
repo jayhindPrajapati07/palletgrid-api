@@ -40,7 +40,7 @@ Check it: `curl http://127.0.0.1:8000/health/` → `{"status": "ok"}` (no login 
 | `python manage.py migrate --noinput` | Creates the schema and the fixed 5×5 floor (A1 + 24 storage locations). |
 | `python manage.py seed_demo` | Creates or updates the three demo accounts from `EVAL_*`, creates the shuttle, and adds 14 sample pallets with 7 days of history (the 10 left in stock are placed so every free location is reachable from A1). **Idempotent**: accounts are never duplicated, and sample pallets are only added when the warehouse has no pallet records at all, so existing data is never changed or removed. |
 | `python manage.py reset_demo --sqlite-path <file>` | **Destructive, separate command.** Deletes all pallet records and re-seeds. Runs only on SQLite and only if `<file>` is exactly the database the app is configured to use, so it cannot touch the hosted database. |
-| `python manage.py test` | 29 API tests (permissions, load/unload rules, history, auth, user administration). |
+| `python manage.py test` | 38 API tests (permissions, load/unload rules, history, auth, user administration, shuttle route, battery and log). |
 
 If an `EVAL_*_PASSWORD` is missing, `seed_demo` creates that account without a
 usable password and says so; there is no built-in default password.
@@ -73,9 +73,11 @@ All endpoints except `/`, `/health/` and login need `Authorization: Token <token
 | `POST /api/auth/logout/` | any role | Ends this session |
 | `GET /api/auth/me/` | any role | Current user |
 | `GET /api/locations/` | any role | The 25 locations, each with its current pallet or `null` |
-| `GET /api/shuttle/` | any role | Shuttle identifier, status, battery |
-| `POST /api/pallets/load/` | technician, admin | `{pallet_number, barcode, product_name, quantity, location}` |
-| `POST /api/locations/<code>/unload/` | technician, admin | Unload the pallet at that location |
+| `GET /api/shuttle/` | any role | Shuttle identifier, status, battery, `low_battery` (under 10%) |
+| `GET /api/shuttle/activity/` | any role | Shuttle log, newest 30: load/unload trips with route, steps and battery before/after, and charges |
+| `POST /api/shuttle/charge/` | technician, admin | Sets the battery to 100% and logs it |
+| `POST /api/pallets/load/` | technician, admin | `{pallet_number, barcode, product_name, quantity, location}` → the pallet plus `trip` (the shuttle trip: route, steps, battery) |
+| `POST /api/locations/<code>/unload/` | technician, admin | Unload the pallet at that location → the pallet plus `trip` |
 | `GET /api/dashboard/` | auditor, admin | Current counts, 7-day history, pallets in stock, recent activity |
 | `GET, POST /api/users/` | admin | List / create users |
 | `PATCH /api/users/<id>/` | admin | Change role, remove or restore access |
@@ -90,7 +92,8 @@ the current warehouse state (location occupied or empty, pallet already in stock
 ```
 config/      settings (all from environment variables), root URLs, health check
 accounts/    User + role, AuthToken (login sessions), permission classes, user administration
-warehouse/   Location, Pallet, Shuttle models; services.py holds the load/unload/history rules;
+warehouse/   Location, Pallet, Shuttle, ShuttleActivity models; services.py holds the
+             load/unload/history/battery rules; routing.py finds the shuttle's shortest route;
              management/commands/ holds seed_demo and reset_demo
 ```
 
