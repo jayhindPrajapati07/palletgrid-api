@@ -27,7 +27,6 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "corsheaders",
     "rest_framework",
-    "rest_framework.authtoken",
     "accounts",
     "warehouse",
 ]
@@ -67,9 +66,12 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
+# A login session stops working this many hours after it was created.
+AUTH_TOKEN_LIFETIME_HOURS = int(os.environ.get("AUTH_TOKEN_LIFETIME_HOURS", "12"))
+
 REST_FRAMEWORK = {
     # Token in the Authorization header: no cookies, so no CSRF surface.
-    "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.TokenAuthentication"],
+    "DEFAULT_AUTHENTICATION_CLASSES": ["accounts.authentication.SessionTokenAuthentication"],
     # Every endpoint requires a login unless a view explicitly opts out.
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],

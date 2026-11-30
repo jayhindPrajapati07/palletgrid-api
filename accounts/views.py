@@ -1,14 +1,13 @@
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import update_last_login
 from rest_framework import mixins, status, viewsets
-from rest_framework.authtoken.models import Token
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Role, User
+from .models import AuthToken, Role, User
 from .permissions import IsAdmin
 from .serializers import (
     LoginSerializer,
@@ -35,16 +34,16 @@ class LoginView(APIView):
             return Response(
                 {"detail": "Invalid username or password."}, status=status.HTTP_401_UNAUTHORIZED
             )
-        token, _ = Token.objects.get_or_create(user=user)
+        token = AuthToken.issue(user)
         update_last_login(None, user)
-        return Response({"token": token.key, "user": UserSerializer(user).data})
+        return Response({"token": token, "user": UserSerializer(user).data})
 
 
 class LogoutView(APIView):
-    """Delete the caller's token so it stops working everywhere."""
+    """End this session only; the user's other sessions keep working."""
 
     def post(self, request):
-        Token.objects.filter(user=request.user).delete()
+        request.auth.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -96,8 +95,8 @@ class UserViewSet(
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
         if not user.is_active:
-            # Removing access also ends any session that is currently logged in.
-            Token.objects.filter(user=user).delete()
+            # Removing access also ends every session that is currently logged in.
+            user.auth_tokens.all().delete()
         return Response(UserSerializer(user).data)
 
     @action(detail=True, methods=["post"], url_path="set-password")
@@ -107,6 +106,6 @@ class UserViewSet(
         serializer.is_valid(raise_exception=True)
         user.set_password(serializer.validated_data["password"])
         user.save(update_fields=["password"])
-        # A reset password invalidates existing sessions for that user.
-        Token.objects.filter(user=user).delete()
+        # A reset password ends all existing sessions for that user.
+        user.auth_tokens.all().delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

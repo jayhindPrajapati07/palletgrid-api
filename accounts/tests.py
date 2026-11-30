@@ -1,7 +1,10 @@
+from datetime import timedelta
+
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
-from accounts.models import Role, User
+from accounts.models import AuthToken, Role, User
 
 PASSWORD = "test-Password-123"
 
@@ -29,6 +32,24 @@ class AuthTests(TestCase):
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
         self.assertEqual(self.client.post("/api/auth/logout/").status_code, 204)
         self.assertEqual(self.client.get("/api/auth/me/").status_code, 401)
+
+    def test_logout_ends_only_that_session(self):
+        first, second = APIClient(), APIClient()
+        first.credentials(HTTP_AUTHORIZATION=f"Token {self.login().data['token']}")
+        second.credentials(HTTP_AUTHORIZATION=f"Token {self.login().data['token']}")
+        first.post("/api/auth/logout/")
+        self.assertEqual(first.get("/api/auth/me/").status_code, 401)
+        self.assertEqual(second.get("/api/auth/me/").status_code, 200)
+
+    def test_expired_token_is_rejected(self):
+        token = self.login().data["token"]
+        AuthToken.objects.update(created_at=timezone.now() - timedelta(hours=13))
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
+        self.assertEqual(self.client.get("/api/auth/me/").status_code, 401)
+
+    def test_raw_token_is_not_stored(self):
+        token = self.login().data["token"]
+        self.assertFalse(AuthToken.objects.filter(key_hash=token).exists())
 
 
 class UserAdministrationTests(TestCase):
