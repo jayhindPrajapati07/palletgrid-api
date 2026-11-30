@@ -38,7 +38,7 @@ Check it: `curl http://127.0.0.1:8000/health/` → `{"status": "ok"}` (no login 
 | Command | What it does |
 | --- | --- |
 | `python manage.py migrate --noinput` | Creates the schema and the fixed 5×5 floor (A1 + 24 storage locations). |
-| `python manage.py seed_demo` | Creates or updates the three demo accounts from `EVAL_*`, creates the shuttle, and adds 14 sample pallets with 7 days of history. **Idempotent**: accounts are never duplicated, and sample pallets are only added when the warehouse has no pallet records at all, so existing data is never changed or removed. |
+| `python manage.py seed_demo` | Creates or updates the three demo accounts from `EVAL_*`, creates the shuttle, and adds 14 sample pallets with 7 days of history (the 10 left in stock are placed so every free location is reachable from A1). **Idempotent**: accounts are never duplicated, and sample pallets are only added when the warehouse has no pallet records at all, so existing data is never changed or removed. |
 | `python manage.py reset_demo --sqlite-path <file>` | **Destructive, separate command.** Deletes all pallet records and re-seeds. Runs only on SQLite and only if `<file>` is exactly the database the app is configured to use, so it cannot touch the hosted database. |
 | `python manage.py test` | 29 API tests (permissions, load/unload rules, history, auth, user administration). |
 

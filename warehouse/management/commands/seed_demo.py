@@ -26,21 +26,23 @@ DEMO_ACCOUNTS = {
 # (number, product, quantity, location, loaded N days ago, unloaded N days ago or None)
 # Loads happen at 10:00 and unloads at 15:00 warehouse time.
 # End-of-day occupancy this produces, oldest to newest: 6, 8, 6, 9, 8, 10, 10.
+# The ten pallets left in stock are placed so that every free location can be
+# reached from A1 without crossing an occupied one (the UI draws that route).
 SAMPLE_PALLETS = [
     (1, "Copper wire spools", 40, "B1", 8, 6),
     (2, "Ceramic insulators", 120, "C1", 8, 4),
     (3, "Hydraulic hoses", 60, "D1", 8, 2),
     (4, "Steel fasteners M8", 5000, "E1", 8, None),
-    (5, "Bearing assemblies", 200, "A2", 8, None),
+    (5, "Bearing assemblies", 200, "A3", 8, None),
     (6, "Packing foam sheets", 300, "B2", 6, 4),
     (7, "LED driver modules", 150, "C2", 6, None),
-    (8, "Gear motors 24V", 36, "D2", 5, None),
+    (8, "Gear motors 24V", 36, "D4", 5, None),
     (9, "Aluminium brackets", 800, "E2", 5, None),
-    (10, "Safety gloves (pairs)", 1000, "A3", 3, None),
-    (11, "Conveyor rollers", 48, "B3", 3, None),
-    (12, "Control cabinets", 6, "C3", 3, None),
-    (13, "Lithium cell trays", 90, "D3", 1, None),
-    (14, "Thermal paper rolls", 400, "E3", 1, None),
+    (10, "Safety gloves (pairs)", 1000, "A4", 3, None),
+    (11, "Conveyor rollers", 48, "C4", 3, None),
+    (12, "Control cabinets", 6, "C1", 3, None),
+    (13, "Lithium cell trays", 90, "D5", 1, None),
+    (14, "Thermal paper rolls", 400, "E5", 1, None),
 ]
 
 
