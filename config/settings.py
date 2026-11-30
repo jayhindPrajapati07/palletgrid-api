@@ -93,7 +93,6 @@ USE_TZ = True
 TIME_ZONE = os.environ.get("WAREHOUSE_TIME_ZONE", "Asia/Kolkata")
 USE_I18N = False
 
-# --- Hosted-only hardening ----------------------------------------------------
-if not DEBUG and os.environ.get("DATABASE_URL") and not os.environ.get("SQLITE_PATH"):
-    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-    SECURE_SSL_REDIRECT = True
+# --- Behind the host's HTTPS proxy ----------------------------------------------
+# The hosting platform terminates HTTPS and forwards plain HTTP with this header.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
