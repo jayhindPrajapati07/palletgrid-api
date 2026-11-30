@@ -1,4 +1,4 @@
-"""Django settings for the Warehouse Management System API.
+"""Django settings for the PalletGrid warehouse management API.
 
 Everything environment-specific is read from environment variables so the same
 code runs locally (SQLite) and on the hosted deployment (PostgreSQL).

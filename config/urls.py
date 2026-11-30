@@ -8,7 +8,7 @@ def health(request):
 
 
 def root(request):
-    return JsonResponse({"service": "Warehouse Management System API", "health": "/health/", "api": "/api/"})
+    return JsonResponse({"service": "PalletGrid API", "health": "/health/", "api": "/api/"})
 
 
 urlpatterns = [
